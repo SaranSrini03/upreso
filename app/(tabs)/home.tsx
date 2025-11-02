@@ -1,117 +1,220 @@
-import React from "react";
-import { View, Text, StyleSheet, TouchableOpacity, StatusBar, ScrollView } from "react-native";
-import { useRouter } from "expo-router";
+import React, { useEffect, useRef, useState } from "react";
+import { View, Text, StyleSheet, TouchableOpacity, StatusBar, FlatList, Alert, Vibration } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import AlarmCard from "../../components/AlarmCard";
+import AddAlarmModal from "../../components/AddAlarmModal";
+import MapPicker from "../../components/MapPicker";
+import * as Location from "expo-location";
 
 export default function HomeScreen() {
-  const router = useRouter();
+  const [displayName, setDisplayName] = useState<string>("");
+  const [modalVisible, setModalVisible] = useState(false);
+  const [mapVisible, setMapVisible] = useState(false);
+  const [alarmName, setAlarmName] = useState("");
+  const [alarms, setAlarms] = useState<any[]>([]);
+  const [location, setLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const locationWatchRef = useRef<Location.LocationSubscription | null>(null);
+
+  // Load user and alarms
+  useEffect(() => {
+    const init = async () => {
+      try {
+        const storedUser = await AsyncStorage.getItem("@upreso_user");
+        const storedAlarms = await AsyncStorage.getItem("@upreso_alarms");
+
+        if (storedUser) {
+          const user = JSON.parse(storedUser);
+          setDisplayName(user?.username || user?.email || "User");
+        }
+        if (storedAlarms) {
+          setAlarms(JSON.parse(storedAlarms));
+        }
+      } catch {
+        setDisplayName("User");
+      }
+    };
+    init();
+  }, []);
+
+  // Save alarm
+  const handleAddAlarm = async () => {
+    if (!alarmName || !location) {
+      Alert.alert("Missing info", "Please enter alarm name and choose a location.");
+      return;
+    }
+
+    const newAlarm = { id: Date.now(), name: alarmName, location };
+    const updated = [...alarms, newAlarm];
+    setAlarms(updated);
+    await AsyncStorage.setItem("@upreso_alarms", JSON.stringify(updated));
+
+    setModalVisible(false);
+    setAlarmName("");
+    setLocation(null);
+  };
+
+  const handleDeleteAlarm = (id: number) => {
+    Alert.alert(
+      "Delete alarm",
+      "Do you want to delete this alarm?",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            const updated = alarms.filter((a) => a.id !== id);
+            setAlarms(updated);
+            await AsyncStorage.setItem("@upreso_alarms", JSON.stringify(updated));
+          },
+        },
+      ]
+    );
+  };
+
+  const handleMapSelect = (coord: { latitude: number; longitude: number }) => {
+    setLocation(coord);
+    setMapVisible(false);
+  };
+
+  // Haversine distance in meters
+  const distanceMeters = (
+    lat1: number,
+    lon1: number,
+    lat2: number,
+    lon2: number
+  ) => {
+    const toRad = (v: number) => (v * Math.PI) / 180;
+    const R = 6371000; // earth radius m
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c;
+  };
+
+  // Foreground geofencing: watch location and trigger alarms
+  useEffect(() => {
+    let mounted = true;
+    const startWatch = async () => {
+      // stop existing
+      locationWatchRef.current?.remove();
+      locationWatchRef.current = null;
+
+      if (alarms.length === 0) return;
+
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== "granted") return;
+
+      locationWatchRef.current = await Location.watchPositionAsync(
+        { accuracy: Location.Accuracy.Balanced, timeInterval: 2000, distanceInterval: 5 },
+        async (pos: Location.LocationObject) => {
+          if (!mounted) return;
+          const { latitude: lat, longitude: lon } = pos.coords;
+          // Check nearest alarm within radius
+          const RADIUS_M = 150;
+          const hit = alarms.find((a) => {
+            const d = distanceMeters(lat, lon, a.location.latitude, a.location.longitude);
+            return d <= RADIUS_M;
+          });
+          if (hit) {
+            try {
+              Vibration.vibrate([0, 500, 300, 500]);
+              Alert.alert("Arrived", `You've reached ${hit.name}.`);
+              const remaining = alarms.filter((a) => a.id !== hit.id);
+              setAlarms(remaining);
+              await AsyncStorage.setItem("@upreso_alarms", JSON.stringify(remaining));
+            } catch {}
+          }
+        }
+      );
+    };
+    startWatch();
+    return () => {
+      mounted = false;
+      locationWatchRef.current?.remove();
+      locationWatchRef.current = null;
+    };
+  }, [alarms]);
 
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="#000" />
 
       <Text style={styles.logo}>Upreso</Text>
-      <Text style={styles.welcome}>Good to see you again 👋</Text>
+      <Text style={styles.welcome}>
+        Hi, <Text style={styles.highlight}>{displayName}</Text> 👋
+      </Text>
 
-      <ScrollView
-        style={styles.scrollContainer}
-        contentContainerStyle={{ alignItems: "center", paddingBottom: 80 }}
-        showsVerticalScrollIndicator={false}
-      >
-        <TouchableOpacity style={styles.card} activeOpacity={0.8}>
-          <Text style={styles.cardTitle}>📍 Set Location Alarm</Text>
-          <Text style={styles.cardDesc}>
-            Choose your destination and get an alert when you reach.
-          </Text>
-        </TouchableOpacity>
+      {/* Alarm list */}
+      <FlatList
+        data={alarms}
+        keyExtractor={(item) => item.id.toString()}
+        contentContainerStyle={{ paddingTop: 20, paddingBottom: 100, flexGrow: 1 }}
+        ListEmptyComponent={
+          <View style={styles.emptyWrap}>
+            <Text style={styles.emptyText}>No alarms available</Text>
+          </View>
+        }
+        renderItem={({ item }) => (
+          <AlarmCard
+            name={item.name}
+            latitude={item.location.latitude}
+            longitude={item.location.longitude}
+            onDelete={() => handleDeleteAlarm(item.id)}
+          />
+        )}
+      />
 
-        <TouchableOpacity style={styles.card} activeOpacity={0.8}>
-          <Text style={styles.cardTitle}>🕒 Recent Places</Text>
-          <Text style={styles.cardDesc}>
-            View and manage places you’ve set alarms for.
-          </Text>
-        </TouchableOpacity>
+      {/* Floating Add Button */}
+      <TouchableOpacity style={styles.fab} activeOpacity={0.8} onPress={() => setModalVisible(true)}>
+        <Text style={styles.fabIcon}>＋</Text>
+      </TouchableOpacity>
 
-        <TouchableOpacity style={styles.card} activeOpacity={0.8}>
-          <Text style={styles.cardTitle}>⚙️ Settings</Text>
-          <Text style={styles.cardDesc}>
-            Manage app preferences, notifications, and privacy.
-          </Text>
-        </TouchableOpacity>
+      {/* Add Alarm Modal */}
+      <AddAlarmModal
+        visible={modalVisible}
+        alarmName={alarmName}
+        onChangeAlarmName={setAlarmName}
+        hasLocation={!!location}
+        onOpenMap={() => setMapVisible(true)}
+        onSubmit={handleAddAlarm}
+        onClose={() => setModalVisible(false)}
+      />
 
-        <TouchableOpacity
-          style={styles.logoutButton}
-          activeOpacity={0.8}
-          onPress={() => router.replace("/(tabs)/auth")}
-        >
-          <Text style={styles.logoutText}>Log Out</Text>
-        </TouchableOpacity>
-      </ScrollView>
+      {/* Map Picker */}
+      <MapPicker
+        visible={mapVisible}
+        location={location}
+        onSelect={handleMapSelect}
+        onClose={() => setMapVisible(false)}
+      />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#000",
-    alignItems: "center",
-    paddingTop: 60,
-  },
-  logo: {
-    color: "#fff",
-    fontSize: 36,
-    fontFamily: "monospace",
-    fontWeight: "bold",
-    letterSpacing: 2,
-  },
-  welcome: {
-    color: "#aaa",
-    fontFamily: "monospace",
-    fontSize: 14,
-    marginTop: 8,
-    marginBottom: 24,
-  },
-  scrollContainer: {
-    width: "100%",
-  },
-  card: {
-    width: "85%",
-    backgroundColor: "#111",
-    borderRadius: 12,
-    paddingVertical: 22,
-    paddingHorizontal: 20,
-    marginVertical: 10,
-    borderWidth: 1,
-    borderColor: "#222",
-    shadowColor: "#fff",
-    shadowOpacity: 0.05,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
-  },
-  cardTitle: {
-    color: "#fff",
-    fontSize: 16,
-    fontFamily: "monospace",
-    fontWeight: "bold",
-    marginBottom: 6,
-  },
-  cardDesc: {
-    color: "#888",
-    fontSize: 13,
-    fontFamily: "monospace",
-    lineHeight: 18,
-  },
-  logoutButton: {
-    marginTop: 30,
+  container: { flex: 1, backgroundColor: "#000", alignItems: "center", paddingTop: 60 },
+  logo: { color: "#fff", fontSize: 42, fontFamily: "monospace", fontWeight: "bold", letterSpacing: 2 },
+  welcome: { color: "#aaa", fontFamily: "monospace", fontSize: 16, marginTop: 10 },
+  highlight: { color: "#fff", fontWeight: "bold" },
+
+  fab: {
+    position: "absolute",
+    bottom: 40,
+    right: 30,
     backgroundColor: "#fff",
-    paddingVertical: 14,
-    paddingHorizontal: 60,
+    width: 60,
+    height: 60,
     borderRadius: 30,
+    justifyContent: "center",
+    alignItems: "center",
+    elevation: 6,
   },
-  logoutText: {
-    color: "#000",
-    fontSize: 16,
-    fontFamily: "monospace",
-    fontWeight: "bold",
-  },
+  fabIcon: { color: "#000", fontSize: 36, lineHeight: 36 },
+  emptyWrap: { flex: 1, justifyContent: "center", alignItems: "center" },
+  emptyText: { color: "#777", fontFamily: "monospace" },
 });
