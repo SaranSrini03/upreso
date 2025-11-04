@@ -1,5 +1,5 @@
 import React from "react";
-import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 type Props = {
   name: string;
@@ -14,7 +14,7 @@ export default function AlarmCard({ name, latitude, longitude, onDelete }: Props
       <View style={{ flex: 1 }}>
         <Text style={styles.alarmName}>{name}</Text>
         <Text style={styles.alarmLocation}>
-          📍 {latitude.toFixed(3)}, {longitude.toFixed(3)}
+           {latitude.toFixed(3)}, {longitude.toFixed(3)}
         </Text>
       </View>
       {!!onDelete && (

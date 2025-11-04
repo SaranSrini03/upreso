@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, StatusBar, FlatList, Alert, Vibration } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import AlarmCard from "../../components/AlarmCard";
-import AddAlarmModal from "../../components/AddAlarmModal";
-import MapPicker from "../../components/MapPicker";
 import * as Location from "expo-location";
+import React, { useEffect, useRef, useState } from "react";
+import { Alert, FlatList, StatusBar, StyleSheet, Text, TouchableOpacity, Vibration, View } from "react-native";
+import AddAlarmModal from "../../components/AddAlarmModal";
+import AlarmCard from "../../components/AlarmCard";
+import MapPicker from "../../components/MapPicker";
 
 export default function HomeScreen() {
   const [displayName, setDisplayName] = useState<string>("");
@@ -146,7 +146,7 @@ export default function HomeScreen() {
 
       <Text style={styles.logo}>Upreso</Text>
       <Text style={styles.welcome}>
-        Hi, <Text style={styles.highlight}>{displayName}</Text> 👋
+        Hi, <Text style={styles.highlight}>{displayName}</Text> 
       </Text>
 
       {/* Alarm list */}
